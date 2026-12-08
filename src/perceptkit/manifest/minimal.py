@@ -546,7 +546,11 @@ WEATHER = SignalDefinition(
             key="condition",
             value_type="string",
             privacy_class="public",
-            comparison_strategy="exact",
+            # 晴转雨是一次状态变化，要进明细。以前这里是 exact，而 state_change
+            # 只声明在 is_daylight 上 —— 于是白天里「多云 → 下雨」被判成「和当前
+            # 值同一个状态」的保活重复，只刷新当前值、不写明细，时间线上看不到
+            # 天气在白天变过（change_note 的天气行因此几乎从不出现）。
+            comparison_strategy="state_change",
             query_visibility="always",
         ),
         FieldDefinition(

@@ -1,5 +1,30 @@
 # 变更记录
 
+## 0.11.0 — 2026-12-09
+
+只加不改：新增一个吃 manifest 新格式的纸条函数，外加天气的一处声明修正。
+钉在旧版本的宿主不受影响；旧面板（`history.cross_domain_recent`、`glance`）原样保留。
+
+用户看到的变化：
+
+    之前  宿主想在 agent 醒来时告诉它「上次醒来后手机上变了什么」，kit 只有吃
+          旧按日文档的面板；按 manifest 新格式存数据的宿主只能自己再写一份
+    之后  `change_note(window)`：宿主把窗口里的事件和观测交进来，拿回一张
+          「Since your last wake:」纸条，每个领域最多一行，没变化就是 None
+
+    之前  白天「多云 → 下雨」不进时间线（被当成保活重复），纸条的天气行几乎从不出现
+    之后  天气状况变了就记一条明细；同一状态的保活上报照旧只刷新当前值
+
+- **新增** `perceptkit.algorithms.change_note`（顶层也导出 `change_note`、
+  `ChangeWindow`、`ChangeEvent`、`ChangeObservation`）。纯函数、零 I/O、不读时钟。
+  十种行：到达、城市、回到 App、照片、在听、睡眠、运动、天气、专注、屏幕共享；
+  `lines=` 可关掉任意几种。文字逐字沿用第一个宿主线上的版本（测试里带验收原文
+  做金标准），改任何一个字都会改变模型输入。
+- **修正** `weather.condition` 的 `comparison_strategy` 由 `exact` 改为
+  `state_change`。原来唯一声明 `state_change` 的字段是 `is_daylight`，于是只要白天
+  / 黑夜没变，天气状况变了也只刷新当前值、不写明细。payload 形状、保留期、聚合
+  都不变；升级后天气明细会比以前多（每次状况变化一条，上限仍是 7 天保留）。
+
 ## 0.10.0 — 2026-09-29
 
 This release closes the D01–D14 consistency contract. User-visible outcomes:
