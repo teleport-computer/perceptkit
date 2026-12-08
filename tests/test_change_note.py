@@ -423,3 +423,40 @@ def test_a_daytime_turn_to_rain_reaches_the_timeline_and_the_note() -> None:
         during={"weather": tuple(r for r in readings if r.occurred_at > start)},
     )
     assert change_note(window) == "Since your last wake:\n- weather: now rain (was cloudy)"
+
+
+# ---------------------------------------------------------------------------
+# 判断和措辞分开：宿主拿结构化的 Change，自己决定怎么说
+# ---------------------------------------------------------------------------
+
+
+def test_changes_are_structured_and_carry_no_wording() -> None:
+    from perceptkit.algorithms.change_note import Change, detect_changes
+
+    window = ChangeWindow(
+        now=NOW,
+        events=(_event("photo_added", 6), _event("photo_added", 5)),
+        before={"weather": _seen("weather", 60, condition="cloudy")},
+        during={"weather": (_seen("weather", 8, condition="rain"),)},
+    )
+    assert detect_changes(window) == (
+        Change("photos", _ago(5), {"count": 2, "at_least": False}),
+        Change("weather", _ago(8), {"now": "rain", "was": "cloudy"}),
+    )
+    assert detect_changes(window, lines=("weather",)) == (
+        Change("weather", _ago(8), {"now": "rain", "was": "cloudy"}),
+    )
+    assert detect_changes(ChangeWindow(now=NOW)) == ()
+
+
+def test_a_host_can_word_the_changes_itself() -> None:
+    from perceptkit.algorithms.change_note import detect_changes, render_change_note
+
+    window = ChangeWindow(now=NOW, events=(_event("photo_added", 5),))
+    changes = detect_changes(window)
+    # 默认措辞就是 change_note 的输出。
+    assert render_change_note(changes, now=NOW) == change_note(window)
+    assert render_change_note((), now=NOW) is None
+    # 宿主自己的措辞，不需要 kit 发版。
+    mine = "\n".join(f"{c.line}: {c.facts['count']} 张" for c in changes)
+    assert mine == "photos: 1 张"

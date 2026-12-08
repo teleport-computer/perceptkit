@@ -4,8 +4,11 @@
 文档；旧面板 ``history.cross_domain_recent`` / ``glance`` 原样保留，给仍钉
 旧版本、仍喂旧形状的宿主用。
 
-纯函数：不碰存储、不读时钟。宿主把这个窗口里的事件和观测读好交进来，这里
-只决定哪些领域变了、每个领域最多写一行。没变的领域一个字不写；整个窗口
+纯函数：不碰存储、不读时钟。分两步：``detect_changes`` 判断哪些领域变了、变成了什么
+（结构化的 ``Change``，不带措辞）；``render_change_note`` 是默认的英文措辞。宿主想改措辞
+就自己渲染 ``Change``，不必等 kit 发版。``change_note`` = 两步连起来。
+
+宿主把这个窗口里的事件和观测读好交进来，这里只决定哪些领域变了、每个领域最多写一行。没变的领域一个字不写；整个窗口
 什么都没变，就没有纸条（返回 ``None``）。
 
 这里**不重新判断**"算不算到了一个地方""算不算回来了"：那是规则层已经做过
@@ -44,6 +47,7 @@ RECORD_SIGNALS = (
 NOTE_SIGNALS = STATE_SIGNALS + RECORD_SIGNALS
 
 #: 每种事件依赖哪个信号的权限：权限撤了，宿主就不该把这类事件交进来。
+#: 事件类型来自 ``rules.defaults`` 的默认规则；宿主用自己的规则时，事件类型得和它们同名。
 EVENT_SIGNALS: Mapping[str, str] = {
     "arrived_at_anchor": "proximity_anchor",
     "unlock_after_absence": "presence_recovery",
@@ -155,7 +159,39 @@ def _anchor_name(value: Any) -> str | None:
     return None if name is None or name.casefold() in _UNNAMED_ANCHORS else name
 
 
-def _arrival(window: ChangeWindow) -> str | None:
+# ---------------------------------------------------------------------------
+# 判断：每个领域变没变，变成了什么 —— 结构化，不带措辞
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    """一个领域的一次变化。
+
+    ``line``   哪一种（``NOTE_LINES`` 里的名字）
+    ``at``     变化发生的时刻（渲染成"多久前"用；城市、天气、在听不写时间）
+    ``facts``  变成了什么，按领域：
+
+        arrival       place: 用户起的地点名，没起名为 None
+        city          now, was: 城市名
+        back          away_seconds: 离开了多久，不可信时为 None
+        photos        count: 张数；at_least: 事件被截断，count 只是下限
+        music         title, artist: 至少一个不为 None
+        sleep         minutes: 睡了多久；ended_at: 结束时刻，未知为 None
+        workout       kind: 运动类型或 None；minutes: 时长或 None；ended_at: 结束时刻
+        weather       now, was: 天气状况
+        focus         active: 现在开着没有
+        screen_share  active: 现在在共享没有
+
+    用户起的名字（地点、歌名、城市、运动类型）已经压成一行、截到 ``TEXT_LIMIT``。
+    """
+
+    line: str
+    at: datetime | None
+    facts: Mapping[str, Any]
+
+
+def _arrival(window: ChangeWindow) -> Change | None:
     arrivals = _of_kind(window, "arrived_at_anchor")
     if not arrivals:
         return None
@@ -173,41 +209,40 @@ def _arrival(window: ChangeWindow) -> str | None:
         ),
         None,
     )
-    place = label or "a place they have not named"
-    return f"arrived at {place} ({_ago(window.now, last.occurred_at)})"
+    return Change("arrival", last.occurred_at, {"place": label})
 
 
-def _city(window: ChangeWindow) -> str | None:
+def _city(window: ChangeWindow) -> Change | None:
     latest, previous = _state(window, "location_city"), window.before.get("location_city")
     if latest is None or previous is None:
         return None
     now_in, was_in = _text(latest.value.get("locality")), _text(previous.value.get("locality"))
     if now_in is None or was_in is None or now_in.casefold() == was_in.casefold():
         return None
-    return f"city: now {now_in} (was {was_in})"
+    return Change("city", latest.occurred_at, {"now": now_in, "was": was_in})
 
 
-def _back(window: ChangeWindow) -> str | None:
+def _back(window: ChangeWindow) -> Change | None:
     returns = _of_kind(window, "unlock_after_absence")
     if not returns:
         return None
-    last = returns[-1]
     record = _latest(window, "presence_recovery")
     away = _number(record.value.get("absence_seconds")) if record is not None else None
-    after = f"after {_duration(away / 60)} away" if away and away >= 60 else "after time away"
-    return f"back in the app {after} ({_ago(window.now, last.occurred_at)})"
+    return Change("back", returns[-1].occurred_at, {"away_seconds": away})
 
 
-def _photos(window: ChangeWindow) -> str | None:
+def _photos(window: ChangeWindow) -> Change | None:
     added = _of_kind(window, "photo_added")
     if not added:
         return None
-    count = f"{len(added)}+" if window.events_truncated else str(len(added))
-    noun = "photo" if count == "1" else "photos"
-    return f"{count} {noun} added to their library ({_ago(window.now, added[-1].occurred_at)})"
+    return Change(
+        "photos",
+        added[-1].occurred_at,
+        {"count": len(added), "at_least": window.events_truncated},
+    )
 
 
-def _music(window: ChangeWindow) -> str | None:
+def _music(window: ChangeWindow) -> Change | None:
     latest = _state(window, "music_playback")
     if latest is None or latest.value.get("playback_state") != "playing":
         return None
@@ -220,10 +255,10 @@ def _music(window: ChangeWindow) -> str | None:
         # 同一个艺人接着放是同一段收听，不算变化。
         if artist is not None and was is not None and artist.casefold() == was.casefold():
             return None
-    return f"listening to {' by '.join(part for part in (title, artist) if part)}"
+    return Change("music", latest.occurred_at, {"title": title, "artist": artist})
 
 
-def _sleep(window: ChangeWindow) -> str | None:
+def _sleep(window: ChangeWindow) -> Change | None:
     rows = [
         row
         for row in window.during.get("health_sleep") or ()
@@ -239,52 +274,51 @@ def _sleep(window: ChangeWindow) -> str | None:
         (end for row in counted if (end := _timestamp(row.value.get("end_at"))) is not None),
         default=None,
     )
-    tail = f", ended {_ago(window.now, ended)}" if ended is not None and ended <= window.now else ""
-    return f"new sleep record: about {_duration(minutes)} asleep{tail}"
+    return Change("sleep", ended, {"minutes": minutes, "ended_at": ended})
 
 
-def _workout(window: ChangeWindow) -> str | None:
+def _workout(window: ChangeWindow) -> Change | None:
     latest = _latest(window, "health_workout")
     if latest is None:
         return None
-    kind = _text(latest.value.get("workout_type")) or "workout"
-    minutes = _number(latest.value.get("duration_minutes"))
-    length = f", {_duration(minutes)}" if minutes and minutes >= 1 else ""
     ended = _timestamp(latest.value.get("end_at")) or latest.occurred_at
-    when = f", ended {_ago(window.now, ended)}" if ended <= window.now else ""
-    return f"new workout record: {kind}{length}{when}"
+    facts = {
+        "kind": _text(latest.value.get("workout_type")),
+        "minutes": _number(latest.value.get("duration_minutes")),
+        "ended_at": ended,
+    }
+    return Change("workout", ended, facts)
 
 
-def _weather(window: ChangeWindow) -> str | None:
+def _weather(window: ChangeWindow) -> Change | None:
     latest, previous = _state(window, "weather"), window.before.get("weather")
     if latest is None or previous is None:
         return None
     now_is, was = _text(latest.value.get("condition")), _text(previous.value.get("condition"))
     if now_is is None or was is None or now_is.casefold() == was.casefold():
         return None
-    return f"weather: now {now_is} (was {was})"
+    return Change("weather", latest.occurred_at, {"now": now_is, "was": was})
 
 
-def _focus(window: ChangeWindow) -> str | None:
+def _focus(window: ChangeWindow) -> Change | None:
     latest, previous = _state(window, "focus_state"), window.before.get("focus_state")
     if latest is None or previous is None:
         return None
     now_on, was_on = latest.value.get("is_active"), previous.value.get("is_active")
     if not isinstance(now_on, bool) or not isinstance(was_on, bool) or now_on == was_on:
         return None
-    return f"Focus turned {'on' if now_on else 'off'} ({_ago(window.now, latest.occurred_at)})"
+    return Change("focus", latest.occurred_at, {"active": now_on})
 
 
-def _screen_share(window: ChangeWindow) -> str | None:
+def _screen_share(window: ChangeWindow) -> Change | None:
     edges = _of_kind(window, "broadcast_opened", "broadcast_closed")
     if not edges:
         return None
     last = edges[-1]
-    verb = "started" if last.kind == "broadcast_opened" else "ended"
-    return f"screen sharing {verb} ({_ago(window.now, last.occurred_at)})"
+    return Change("screen_share", last.occurred_at, {"active": last.kind == "broadcast_opened"})
 
 
-_LINES = {
+_DETECT = {
     "arrival": _arrival,
     "city": _city,
     "back": _back,
@@ -297,26 +331,113 @@ _LINES = {
     "screen_share": _screen_share,
 }
 #: 纸条能写的每一种行，按写出的顺序。宿主可以关掉任意几种。
-NOTE_LINES = tuple(_LINES)
+NOTE_LINES = tuple(_DETECT)
+
+
+def detect_changes(
+    window: ChangeWindow, *, lines: Sequence[str] = NOTE_LINES
+) -> tuple[Change, ...]:
+    """这个窗口里变了的领域，按 ``NOTE_LINES`` 的顺序；``lines`` 之外的一概不看。"""
+
+    return tuple(
+        change for name, detect in _DETECT.items() if name in lines and (change := detect(window))
+    )
+
+
+# ---------------------------------------------------------------------------
+# 默认渲染：英文纸条。宿主想换措辞就自己渲染 Change，不必改 kit。
+# ---------------------------------------------------------------------------
+
+
+def _render_arrival(change: Change, now: datetime) -> str:
+    place = change.facts["place"] or "a place they have not named"
+    return f"arrived at {place} ({_ago(now, change.at)})"
+
+
+def _render_city(change: Change, now: datetime) -> str:
+    return f"city: now {change.facts['now']} (was {change.facts['was']})"
+
+
+def _render_back(change: Change, now: datetime) -> str:
+    away = change.facts["away_seconds"]
+    after = f"after {_duration(away / 60)} away" if away and away >= 60 else "after time away"
+    return f"back in the app {after} ({_ago(now, change.at)})"
+
+
+def _render_photos(change: Change, now: datetime) -> str:
+    count = str(change.facts["count"]) + ("+" if change.facts["at_least"] else "")
+    noun = "photo" if count == "1" else "photos"
+    return f"{count} {noun} added to their library ({_ago(now, change.at)})"
+
+
+def _render_music(change: Change, now: datetime) -> str:
+    parts = (change.facts["title"], change.facts["artist"])
+    return f"listening to {' by '.join(part for part in parts if part)}"
+
+
+def _render_sleep(change: Change, now: datetime) -> str:
+    ended = change.facts["ended_at"]
+    tail = f", ended {_ago(now, ended)}" if ended is not None and ended <= now else ""
+    return f"new sleep record: about {_duration(change.facts['minutes'])} asleep{tail}"
+
+
+def _render_workout(change: Change, now: datetime) -> str:
+    kind = change.facts["kind"] or "workout"
+    minutes = change.facts["minutes"]
+    length = f", {_duration(minutes)}" if minutes and minutes >= 1 else ""
+    ended = change.facts["ended_at"]
+    when = f", ended {_ago(now, ended)}" if ended <= now else ""
+    return f"new workout record: {kind}{length}{when}"
+
+
+def _render_weather(change: Change, now: datetime) -> str:
+    return f"weather: now {change.facts['now']} (was {change.facts['was']})"
+
+
+def _render_focus(change: Change, now: datetime) -> str:
+    return f"Focus turned {'on' if change.facts['active'] else 'off'} ({_ago(now, change.at)})"
+
+
+def _render_screen_share(change: Change, now: datetime) -> str:
+    verb = "started" if change.facts["active"] else "ended"
+    return f"screen sharing {verb} ({_ago(now, change.at)})"
+
+
+_RENDER = {
+    "arrival": _render_arrival,
+    "city": _render_city,
+    "back": _render_back,
+    "photos": _render_photos,
+    "music": _render_music,
+    "sleep": _render_sleep,
+    "workout": _render_workout,
+    "weather": _render_weather,
+    "focus": _render_focus,
+    "screen_share": _render_screen_share,
+}
 
 HEADING = "Since your last wake:"
 
 
+def render_change_note(changes: Sequence[Change], *, now: datetime) -> str | None:
+    """默认措辞：标题一行 + 每个变化一行；没有变化返回 None。"""
+
+    if not changes:
+        return None
+    return "\n".join((HEADING, *(f"- {_RENDER[change.line](change, now)}" for change in changes)))
+
+
 def change_note(window: ChangeWindow, *, lines: Sequence[str] = NOTE_LINES) -> str | None:
-    """这次醒来的纸条；什么都没变时返回 None。
+    """这次醒来的纸条（默认措辞）；什么都没变时返回 None。
 
     ``lines`` 指定哪些种类的变化可以出现；不在里面的，设备报了什么都不写。
     """
 
-    written = [
-        line for name, domain in _LINES.items() if name in lines and (line := domain(window))
-    ]
-    if not written:
-        return None
-    return "\n".join((HEADING, *(f"- {line}" for line in written)))
+    return render_change_note(detect_changes(window, lines=lines), now=window.now)
 
 
 __all__ = [
+    "Change",
     "EVENT_SIGNALS",
     "HEADING",
     "NOTE_LINES",
@@ -329,4 +450,6 @@ __all__ = [
     "ChangeObservation",
     "ChangeWindow",
     "change_note",
+    "detect_changes",
+    "render_change_note",
 ]

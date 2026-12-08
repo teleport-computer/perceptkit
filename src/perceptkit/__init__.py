@@ -47,7 +47,10 @@ from .processing.source_sync import (
     FULL, INCREMENTAL, SyncBatch, SyncContractError, SyncOutcome,
 )
 from .fields import AGENT_PERCEPTION_SIGNALS, project_signal
-from .algorithms.change_note import ChangeEvent, ChangeObservation, ChangeWindow, change_note
+from .algorithms.change_note import (
+    Change, ChangeEvent, ChangeObservation, ChangeWindow, change_note, detect_changes,
+    render_change_note,
+)
 from .algorithms.glance import build_perception_glance
 from .algorithms.history import is_historized
 from .algorithms.identity import MissingIdentity, measurement_key
@@ -90,10 +93,13 @@ __all__ = [
     "AGENT_PERCEPTION_SIGNALS",
     "project_signal",
     "build_perception_glance",
+    "Change",
     "ChangeEvent",
     "ChangeObservation",
     "ChangeWindow",
     "change_note",
+    "detect_changes",
+    "render_change_note",
     "is_historized",
     "MissingIdentity",
     "measurement_key",

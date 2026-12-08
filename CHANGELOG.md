@@ -2,24 +2,32 @@
 
 ## 0.11.0 — 2026-12-09
 
-只加不改：新增一个吃 manifest 新格式的纸条函数，外加天气的一处声明修正。
-钉在旧版本的宿主不受影响；旧面板（`history.cross_domain_recent`、`glance`）原样保留。
+只加不改：两个宿主里各自重复的通用感知逻辑收进 kit —— 变化纸条（判断 + 默认措辞）、
+六条默认变化规则；外加天气的一处声明修正。钉在旧版本的宿主不受影响；旧面板
+（`history.cross_domain_recent`、`glance`）原样保留。
 
 用户看到的变化：
 
     之前  宿主想在 agent 醒来时告诉它「上次醒来后手机上变了什么」，kit 只有吃
           旧按日文档的面板；按 manifest 新格式存数据的宿主只能自己再写一份
-    之后  `change_note(window)`：宿主把窗口里的事件和观测交进来，拿回一张
-          「Since your last wake:」纸条，每个领域最多一行，没变化就是 None
+    之后  `detect_changes(window)` 给出结构化的变化项，`render_change_note` 是默认
+          英文措辞（`change_note` = 两步连起来）；宿主想换措辞就自己渲染，不必等 kit 发版
+
+    之前  六条变化规则（到达、回到 App、屏幕共享开/关、画面变化、新照片）在 io 和
+          Rokku 里各抄一份，只差 definition_id 前缀
+    之后  `rules.defaults.default_wake_definitions(namespace)`，宿主传自己的前缀，
+          规则状态和事件 id 不变
 
     之前  白天「多云 → 下雨」不进时间线（被当成保活重复），纸条的天气行几乎从不出现
     之后  天气状况变了就记一条明细；同一状态的保活上报照旧只刷新当前值
 
-- **新增** `perceptkit.algorithms.change_note`（顶层也导出 `change_note`、
-  `ChangeWindow`、`ChangeEvent`、`ChangeObservation`）。纯函数、零 I/O、不读时钟。
-  十种行：到达、城市、回到 App、照片、在听、睡眠、运动、天气、专注、屏幕共享；
-  `lines=` 可关掉任意几种。文字逐字沿用第一个宿主线上的版本（测试里带验收原文
-  做金标准），改任何一个字都会改变模型输入。
+- **新增** `perceptkit.algorithms.change_note`：`ChangeWindow` / `ChangeEvent` /
+  `ChangeObservation`（输入）、`Change`（结构化变化项）、`detect_changes`、
+  `render_change_note`、`change_note`。纯函数、零 I/O、不读时钟。十种行：到达、城市、
+  回到 App、照片、在听、睡眠、运动、天气、专注、屏幕共享；`lines=` 可关掉任意几种。
+  默认措辞逐字沿用第一个宿主线上的版本（测试里带验收原文做金标准）。
+- **新增** `perceptkit.rules.defaults`：`default_wake_definitions(namespace)` 与事件类型、
+  冷却常量。逐字段与两个宿主现有的六条一致（测试逐字段写死）。
 - **修正** `weather.condition` 的 `comparison_strategy` 由 `exact` 改为
   `state_change`。原来唯一声明 `state_change` 的字段是 `is_daylight`，于是只要白天
   / 黑夜没变，天气状况变了也只刷新当前值、不写明细。payload 形状、保留期、聚合
