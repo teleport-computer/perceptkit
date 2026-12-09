@@ -196,6 +196,12 @@ STEPS = SignalDefinition(
             aggregation_strategy="none",
             query_visibility="never",
         ),
+        # 0.12.0：可选的「今天的完整日总量」窗口（rules/daily_steps）。不带的老生产方
+        # 照常可用，只是不会被认可为日总量。原样取自 Rokku 线上声明。
+        *(
+            FieldDefinition(key=name, value_type="string", privacy_class="sensitive")
+            for name in ("local_date", "window_started_at", "window_ended_at")
+        ),
     ),
 )
 
