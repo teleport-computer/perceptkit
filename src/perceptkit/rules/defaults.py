@@ -38,6 +38,21 @@ BROADCAST_OPENED = "broadcast_opened"
 BROADCAST_CLOSED = "broadcast_closed"
 SCENE_CHANGE = "scene_change"
 PHOTO_ADDED = "photo_added"
+BACK_AFTER_ABSENCE = "back_after_absence"
+CITY_CHANGED = "city_changed"
+SLEEP_ENDED = "sleep_ended"
+WORKOUT_ENDED = "workout_ended"
+
+#: 城市边界来回跳时不反复叫醒。
+CITY_COOLDOWN_SECONDS = 3600.0
+#: iOS 每次补报过去 24 小时的睡眠片段；只认刚结束的片段。
+SLEEP_MAX_AGE_SECONDS = 4 * 3600.0
+#: 一晚几十个分期片段只算一次。
+SLEEP_COOLDOWN_SECONDS = 12 * 3600.0
+#: 运动结束两小时内才算值得提醒。
+WORKOUT_MAX_AGE_SECONDS = 2 * 3600.0
+#: 同一轮运动的重复上报不反复叫醒。
+WORKOUT_COOLDOWN_SECONDS = 1800.0
 
 
 def _every_time(cooldown_seconds: float = 0.0) -> Lifecycle:
@@ -53,14 +68,18 @@ def _every_time(cooldown_seconds: float = 0.0) -> Lifecycle:
     return Lifecycle(scope="forever", fire="every", rearm="never")
 
 
+def _check_namespace(namespace: str) -> None:
+    if not namespace or namespace.endswith("."):
+        raise ValueError("namespace must be a non-empty prefix without a trailing dot")
+
+
 def default_wake_definitions(namespace: str) -> tuple[EventDefinition, ...]:
     """六条默认规则，``definition_id`` 为 ``f"{namespace}.<名字>"``。
 
     ``namespace`` 必须是宿主一直在用的那个前缀（如 ``"rokku.perception"``）：
     换前缀等于换规则，所有用户的规则状态会从头开始。
     """
-    if not namespace or namespace.endswith("."):
-        raise ValueError("namespace must be a non-empty prefix without a trailing dot")
+    _check_namespace(namespace)
     return (
         # 到了另一个 Wi-Fi 锚点。
         EventDefinition(
@@ -131,6 +150,43 @@ def default_wake_definitions(namespace: str) -> tuple[EventDefinition, ...]:
     )
 
 
+def default_moment_definitions(namespace: str) -> tuple[EventDefinition, ...]:
+    """四条可选的时刻规则，不在 ``default_wake_definitions`` 六条里。
+
+    钉旧版本或只选六条默认规则的宿主行为不变。睡眠迟到超过四小时就不触发；
+    醒来四小时后才首次上报时，宿主的「久别归来」规则覆盖这个场景。
+    """
+    _check_namespace(namespace)
+    return (
+        EventDefinition(
+            definition_id=f"{namespace}.back_after_absence", version=1,
+            signal="presence_recovery", condition_type="occurrence",
+            field_name="absence_seconds", event_type=BACK_AFTER_ABSENCE,
+            wake_enabled=True, lifecycle=_every_time(),
+        ),
+        EventDefinition(
+            definition_id=f"{namespace}.city_changed", version=1,
+            signal="location_city", condition_type="changed", field_name="locality",
+            event_type=CITY_CHANGED, wake_enabled=True,
+            lifecycle=_every_time(CITY_COOLDOWN_SECONDS),
+        ),
+        EventDefinition(
+            definition_id=f"{namespace}.sleep_ended", version=1,
+            signal="health_sleep", condition_type="occurrence", field_name="end_at",
+            event_type=SLEEP_ENDED, wake_enabled=True,
+            params={"max_age_seconds": SLEEP_MAX_AGE_SECONDS},
+            lifecycle=_every_time(SLEEP_COOLDOWN_SECONDS),
+        ),
+        EventDefinition(
+            definition_id=f"{namespace}.workout_ended", version=1,
+            signal="health_workout", condition_type="occurrence", field_name="workout_type",
+            event_type=WORKOUT_ENDED, wake_enabled=True,
+            params={"max_age_seconds": WORKOUT_MAX_AGE_SECONDS},
+            lifecycle=_every_time(WORKOUT_COOLDOWN_SECONDS),
+        ),
+    )
+
+
 __all__ = [
     "ANCHOR_COOLDOWN_SECONDS",
     "ARRIVED_AT_ANCHOR",
@@ -140,5 +196,15 @@ __all__ = [
     "PHOTO_ADDED",
     "SCENE_CHANGE",
     "UNLOCK_AFTER_ABSENCE",
+    "BACK_AFTER_ABSENCE",
+    "CITY_CHANGED",
+    "CITY_COOLDOWN_SECONDS",
+    "SLEEP_ENDED",
+    "SLEEP_MAX_AGE_SECONDS",
+    "SLEEP_COOLDOWN_SECONDS",
+    "WORKOUT_ENDED",
+    "WORKOUT_MAX_AGE_SECONDS",
+    "WORKOUT_COOLDOWN_SECONDS",
+    "default_moment_definitions",
     "default_wake_definitions",
 ]

@@ -12,6 +12,7 @@
     threshold_crossing  跨过一条线（**不是"大于某个数"**，见下）
     delta               相邻两次的变化量超过某个幅度
     occurrence          这条观测到达本身就是事件
+                        可用 max_age_seconds 限制观测的新鲜度
     streak              连续 N 个周期满足条件
     absence             该来的没来
 """
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Protocol, runtime_checkable
 
+from ..contracts import _time
 from .types import MAX_SEEN_KEYS, EventDefinition, RuleResult, RuleState
 
 
@@ -158,6 +160,15 @@ def eval_occurrence(d: EventDefinition, s: RuleState, current: Any, ctx) -> Rule
     去重键取自 ``ctx``（通常是 ``source_event_id``）。**没有去重键时不触发** ——
     宁可漏一次，也不要因为客户端重传而让用户被同一件事提醒两次。
     """
+    if "max_age_seconds" in d.params:
+        try:
+            occurred_at = _time.parse_timestamp(ctx.get("occurred_at"), field="occurred_at")
+            now = _time.parse_timestamp(ctx.get("now"), field="now")
+        except _time.TimestampError:
+            return _miss(s, None, current, "缺少或无法解析发生时间，无法判断新鲜度")
+        age = (now - occurred_at).total_seconds()
+        if age > d.params["max_age_seconds"]:
+            return _miss(s, None, current, f"发生在 {age:g} 秒前，超过新鲜度上限")
     key = ctx.get(d.dedupe_field)
     if not key:
         return _miss(s, None, current, f"没有 {d.dedupe_field}，无法去重，跳过")

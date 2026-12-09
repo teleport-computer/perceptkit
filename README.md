@@ -256,6 +256,7 @@ rules = default_wake_definitions("myapp")
 ```
 
 `perceptkit.rules.daily_steps` 另外提供“今天走到 N 步”这类判断需要的日总量认可与基线。
+`default_moment_definitions("myapp")` 另外提供久别归来、换城市、睡醒、运动结束四条可选时刻规则。
 这些都是可选的：用、换、或者完全不用，宿主自己决定。
 
 ---

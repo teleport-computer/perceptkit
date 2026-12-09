@@ -284,6 +284,8 @@ rules = default_wake_definitions("myapp")
 `perceptkit.rules.daily_steps` adds the daily-total qualification and baseline needed
 for judgments like "tell me when I hit N steps today." All of these are optional: use
 them, replace them, or skip them entirely.
+`default_moment_definitions("myapp")` separately offers four optional moment rules
+for returning after an absence, changing cities, ending sleep, and ending a workout.
 
 ---
 
