@@ -9,6 +9,7 @@
 变成一条静默错掉的记录。
 
     attribution    一条观测算哪一天（跨午夜、跨时区、夏令时）
+    change_note    上次醒来后真变了什么，压成一张给模型读的短纸条（吃 manifest 新格式）
     glance         把感知事实压成一组布尔，给不需要细节的调用方
     history        日聚合的各种形状与合并
     identity       上游给不了稳定 id 时怎么造一个确定性的
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 from . import (  # noqa: F401
     attribution,
+    change_note,
     glance,
     history,
     identity,
@@ -35,6 +37,6 @@ from . import (  # noqa: F401
 )
 
 __all__ = [
-    "attribution", "glance", "history", "identity",
+    "attribution", "change_note", "glance", "history", "identity",
     "observation", "streaks", "trend_models", "wake",
 ]

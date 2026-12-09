@@ -3,6 +3,7 @@
 这个包只做判断,不做执行:
 
   · 有没有发生什么值得留意的事(glance,只出 bool,不泄露具体数值)
+  · 上次醒来后设备上真变了什么,压成一张短纸条(change_note)
   · 这次变化值不值得叫醒一次 agent(wake)
   · 一条测量到底是"有观测到零值"还是"压根没测到"(observation 四态)
   · 一条测量该记在本地日历的哪一天(attribution)
@@ -46,6 +47,10 @@ from .processing.source_sync import (
     FULL, INCREMENTAL, SyncBatch, SyncContractError, SyncOutcome,
 )
 from .fields import AGENT_PERCEPTION_SIGNALS, project_signal
+from .algorithms.change_note import (
+    Change, ChangeEvent, ChangeObservation, ChangeWindow, change_note, detect_changes,
+    render_change_note,
+)
 from .algorithms.glance import build_perception_glance
 from .algorithms.history import is_historized
 from .algorithms.identity import MissingIdentity, measurement_key
@@ -88,6 +93,13 @@ __all__ = [
     "AGENT_PERCEPTION_SIGNALS",
     "project_signal",
     "build_perception_glance",
+    "Change",
+    "ChangeEvent",
+    "ChangeObservation",
+    "ChangeWindow",
+    "change_note",
+    "detect_changes",
+    "render_change_note",
     "is_historized",
     "MissingIdentity",
     "measurement_key",
