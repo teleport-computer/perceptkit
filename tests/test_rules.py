@@ -201,6 +201,31 @@ def test_occurrence_keeps_the_seen_key_list_bounded():
     assert "new" in r.state.seen_keys and "k0" not in r.state.seen_keys
 
 
+def test_occurrence_max_age_accepts_fresh_and_rejects_old_without_deduping():
+    rule = _rule("occurrence", params={"max_age_seconds": 3600})
+    fresh = run(rule, RuleState(), "run", source_event_id="fresh",
+                occurred_at=(NOW - timedelta(minutes=30)).isoformat())
+    assert fresh.fired and fresh.current == "run"
+    old = run(rule, RuleState(), "run", source_event_id="old",
+              occurred_at=(NOW - timedelta(hours=2)).isoformat())
+    assert not old.fired and old.state.seen_keys == ()
+    assert "超过新鲜度上限" in old.reason
+    missing = run(rule, RuleState(), "run", source_event_id="missing")
+    assert not missing.fired and missing.state.seen_keys == ()
+    invalid = run(rule, RuleState(), "run", source_event_id="invalid",
+                  occurred_at="not-a-time")
+    assert not invalid.fired and invalid.state.seen_keys == ()
+
+
+@pytest.mark.parametrize("kind,age", [
+    ("changed", 3600), ("occurrence", 0), ("occurrence", -1),
+    ("occurrence", True), ("occurrence", "3600"),
+])
+def test_occurrence_max_age_is_checked_at_construction(kind, age):
+    with pytest.raises(ContractError):
+        _rule(kind, params={"max_age_seconds": age})
+
+
 def test_streak_is_edge_triggered_not_level_triggered():
     """"连续三天睡不好"应该提醒一次，不是从第三天起天天念叨。"""
     rule = _rule("streak", value=3)

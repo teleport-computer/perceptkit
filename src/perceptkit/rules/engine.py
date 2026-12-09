@@ -87,6 +87,7 @@ def evaluate(
     都要更新,否则 ``threshold_crossing`` 永远拿不到正确的前值。
     """
     ctx = dict(context or {})
+    ctx.setdefault("now", now)
     if not definition.enabled:
         return RuleResult(False, state, reason="规则已停用")
 

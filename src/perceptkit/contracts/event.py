@@ -102,9 +102,10 @@ class PerceptionEvent:
     received_at: datetime
     condition: EventCondition
     #: 触发这条规则的字段。``occurrence`` 型规则(整条信号的到达本身就是事件)
-    #: 没有具体字段,为 ``None``。
+    #: 通常为 ``None``；规则声明了字段时，这里是那个字段，只用来带出它的值。
     field_name: str | None = None
-    #: 变化前后的值。``occurrence`` 型两者都是 ``None``。
+    #: 变化前后的值。``occurrence`` 型 ``previous`` 恒为 ``None``；``current`` 在规则
+    #: 声明了字段时是这条观测里那个字段的值，否则为 ``None``。
     previous: Any = None
     current: Any = None
     #: 受控的附加事实。键限定在 ``ALLOWED_CONTEXT_KEYS``、值有长度上限,

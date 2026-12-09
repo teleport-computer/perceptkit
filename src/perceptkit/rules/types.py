@@ -92,7 +92,7 @@ class EventDefinition:
     condition_type: str
     event_type: str
     enabled: bool = True
-    #: 盯哪个字段。``occurrence`` 型规则盯的是整条信号的到达，为 ``None``。
+    #: 盯哪个字段。``occurrence`` 可选字段用于事件的 current，不参与去重。
     field_name: str | None = None
     operator: str | None = None
     value: Any = None
@@ -106,6 +106,7 @@ class EventDefinition:
     #: 某些规则型需要的额外参数。放一个口袋，而不是给每种规则各开一个字段。
     #: ``streak`` 用 ``{"periods": 3}``（连续几个周期）—— 它的 ``operator`` /
     #: ``value`` 已经被"每天的条件"占用了（比如"睡眠 < 360 分钟"）。
+    #: ``occurrence`` 可用 ``max_age_seconds`` 限制观测发生至接收的时长。
     params: Mapping[str, Any] = field(default_factory=dict)
     #: 前置条件：同一条观测里**别的字段**必须等于什么，这条规则才看这条观测。
     #: ``{"is_connected": True}`` = 只有连着的锚点上报才算数。
@@ -118,6 +119,11 @@ class EventDefinition:
     when: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if "max_age_seconds" in self.params:
+            age = self.params["max_age_seconds"]
+            if (self.condition_type != "occurrence" or isinstance(age, bool)
+                    or not isinstance(age, (int, float)) or not age > 0):
+                raise ContractError(["max_age_seconds 只能用于 occurrence，且必须是正数"])
         if self.lifecycle is None:
             object.__setattr__(
                 self, "lifecycle", default_lifecycle_for(self.condition_type)

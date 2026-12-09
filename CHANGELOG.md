@@ -1,5 +1,21 @@
 # 变更记录
 
+## 0.13.0 — 2026-12-09
+
+只加不改：新增四条可选的时刻规则和 occurrence 新鲜度上限；原有六条默认规则不变，
+钉在旧版本或只选六条的宿主不受影响。
+
+用户看到的变化：
+
+    之前  回到 App 的事件不带离开秒数；睡眠和运动片段迟到补报也可能触发 occurrence
+    之后  宿主可另选 `default_moment_definitions(namespace)`，回到 App 的新事件带离开
+          秒数；睡眠、运动只在发生时间够近时触发，连续片段由冷却合并
+
+- **新增** `rules.defaults.default_moment_definitions(namespace)`：久别归来、换城市、
+  睡醒、运动结束四条规则，由宿主自行加入；`default_wake_definitions` 保持六条原样。
+- **新增** occurrence 的可选 `max_age_seconds` 参数：按观测发生时间与接收时间判断，
+  过期或缺少可解析发生时间时不触发，也不占用去重键。
+
 ## 0.12.0 — 2026-12-09
 
 只加不改：Rokku 线上的「步数今天的完整日总量」规则收进 kit，外加一句文档口径对齐。
