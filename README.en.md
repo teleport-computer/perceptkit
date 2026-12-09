@@ -38,21 +38,25 @@ Like writing a React component without deciding when it renders.
 
 ---
 
-## No code? You can still take the core idea
+## What it does, without the code
 
-The package's central judgments, in plain words, make a set of rules you can paste
-straight into your own agent's instructions:
+In one sentence: your agent wakes up because of your life, and once awake, whether it
+speaks is its own call.
 
-> You can see some of my state: sleep, steps, where I am. Please remember:
-> 1. Seeing something doesn't mean you have to say it. Most of the time, just keep it in mind.
-> 2. Don't read numbers back to me. If something matters to you, ask me in your own words.
-> 3. No data doesn't mean I didn't do it. If I wasn't wearing my watch or carrying my phone, I didn't take zero steps.
-> 4. Bring up the same thing only once. If I've slept badly for a few nights, one mention is enough.
-> 5. When I'm busy, it's better to miss the moment than to interrupt me.
-
-Each one maps to code with tests behind it: rule 1 is `should_wake`, rule 2 is
-`build_perception_glance`, rule 3 is the four states of `classify`, rule 4 is the
-hysteresis in `should_trigger`, and rule 5 is debouncing plus per-source switches.
+- **It wakes because something happened, not because of an alarm.** You arrived somewhere
+  familiar, came back to the app after a while away, turned on screen sharing, took a new
+  photo: these are what wake it (`rules.defaults`, `should_wake`).
+- **On waking, it learns what changed.** A new city, the song you're playing, a night's
+  sleep, rain starting: compressed into a short note. If nothing changed, nothing is
+  written (`change_note`).
+- **It gets told, never spoken for.** Going back to sleep, taking a glance, or coming to
+  find you is the agent's own choice. The library contains no "time to talk" instruction.
+- **No numbers pushed at it.** It receives "sleep changed notably"; if it wants the exact
+  figure, it can look it up (`build_perception_glance`).
+- **Nothing made up.** Not wearing a watch isn't zero steps; a revoked permission isn't
+  "nothing happened" (`classify`).
+- **No repeated wake-ups.** Duplicate and jittery reports are filtered out; a run of bad
+  days wakes it once, on the first day (dedupe, debounce, `should_trigger`).
 
 ---
 
