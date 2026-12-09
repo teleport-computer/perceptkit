@@ -1,5 +1,30 @@
 # 变更记录
 
+## 0.12.0 — 2026-12-09
+
+只加不改：Rokku 线上的「步数今天的完整日总量」规则收进 kit，外加一句文档口径对齐。
+钉在旧版本的宿主不受影响。
+
+用户看到的变化：
+
+    之前  「今天走到 8000 步提醒我」要判断一条步数上报是不是今天零点到此刻的完整
+          累计 —— 这段判断和基线只在 Rokku 里有一份，steps 的三个窗口字段也是
+          Rokku 自己往 manifest 上补的
+    之后  `rules.daily_steps`：`steps_daily_total_definition(namespace)`、
+          `qualify_daily_total`、`emit_daily_totals`；steps 在 manifest 里正式声明
+          `local_date` / `window_started_at` / `window_ended_at` 三个可选字段
+
+- **新增** `perceptkit.rules.daily_steps`。认可条件、自带基线（只记被认可过的日总量，
+  不和普通当前值共用）、事件快照形状、基线 JSON 形状都与 Rokku 线上
+  `rokku.perception.steps_daily_total` v1 逐字相同：用 Rokku 旧实现对拍 32 万条随机
+  上报（含各种时间写法、畸形值、乱序、时区不符），认可结果、基线、事件、存档调用全部
+  一致。撤回时把基线 `fact` 置空仍是宿主存储里的一条更新，留在宿主。
+- **新增** `steps` 的三个可选字段（`string`、`sensitive`）。不带的老生产方照常可用，
+  只是不会被认可为日总量。
+- **文档**：README「一句话分工」和「库替你做的判断」改成与实现一致 —— kit 判断变化、
+  提供可选默认规则（宿主可用可换），被叫醒之后开不开口由宿主决定。
+
+
 ## 0.11.0 — 2026-12-09
 
 只加不改：两个宿主里各自重复的通用感知逻辑收进 kit —— 变化纸条（判断 + 默认措辞）、
