@@ -418,6 +418,14 @@ class StoragePort(Protocol):
         from an incoming upload. Adapters should index fact_key and the unmapped
         subset, not scan all permanent identities for every new observation.
         Omit source/fact_key for completeness checking during signal replay.
+
+        Optional companion ``list_identities_outside_dimension(*, subject_id,
+        signal, source, fact_key, dimension_key)``: this Fact's revisions whose
+        ``dimension_key`` is NULL or differs from ``dimension_key`` (legacy
+        ``fact_key=None`` rows may be omitted). Kit uses it for dimension-free
+        ``latest`` signals, where a ``singleton`` Fact gains a revision per
+        sample; adapters without it pay a full ``list_identities`` read per
+        observation.
         """
         ...
 

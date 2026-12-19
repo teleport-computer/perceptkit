@@ -25,6 +25,22 @@ def retraction_fact_identity(retraction, sig):
     raise UnsupportedRetractionIdentityError(r.signal, strategy)
 
 
+def _identities_outside_dimension(storage, *, subject, signal, source, fact_digest, dimension):
+    """This Fact's revisions whose Current partition is unknown or not ``dimension``.
+
+    Adapters may implement ``list_identities_outside_dimension`` to answer from
+    an index instead of returning every permanent revision; without it the full
+    revision list is filtered here, exactly as before.
+    """
+    lookup = getattr(storage, "list_identities_outside_dimension", None)
+    rows = (lookup(subject_id=subject, signal=signal, source=source, fact_key=fact_digest,
+                   dimension_key=dimension)
+            if lookup is not None else
+            storage.list_identities(subject_id=subject, signal=signal,
+                                    source=source, fact_key=fact_digest))
+    return [r for r in rows if r.fact_key == fact_digest and r.dimension_key != dimension]
+
+
 def persisted_current_dimensions(storage, sig, *, subject, source, event_id,
                                  fact_digest, revisions=None):
     """Plan old partitions under Fact ownership, without writing/backfilling yet.
@@ -38,19 +54,29 @@ def persisted_current_dimensions(storage, sig, *, subject, source, event_id,
     from .normalize import _canonical, _digest, identity_for
     from .retract import _all_observations
 
+    if not sig.dimension_fields and sig.current_policy == "latest":
+        # A dimension-free manifest makes the partition structural, independent
+        # of the historical value. This is proof, not a guess from the correction.
+        # Revisions already in that partition add nothing, so a singleton Fact
+        # (every sample is a new revision of one Fact) must not read its whole
+        # revision history on every observation: only unknown partitions need a
+        # backfill and only other partitions need ownership.
+        dimension = sig.dimension_key_for(None)
+        prior = (_identities_outside_dimension(
+                     storage, subject=subject, signal=sig.key, source=source,
+                     fact_digest=fact_digest, dimension=dimension)
+                 if revisions is None else
+                 [r for r in revisions if r.fact_key == fact_digest])
+        dimensions = {dimension, *(r.dimension_key for r in prior if r.dimension_key is not None)}
+        return dimensions, [replace(r, dimension_key=dimension) for r in prior
+                            if r.dimension_key is None]
+
     if revisions is None:
         revisions = storage.list_identities(subject_id=subject, signal=sig.key,
                                             source=source, fact_key=fact_digest)
     prior = [r for r in revisions if r.fact_key == fact_digest]
     dimensions = {r.dimension_key for r in prior if r.dimension_key is not None}
     updates = []
-    if not sig.dimension_fields and sig.current_policy == "latest":
-        # A dimension-free manifest makes the partition structural, independent
-        # of the historical value. This is proof, not a guess from the correction.
-        dimension = sig.dimension_key_for(None)
-        dimensions.add(dimension)
-        return dimensions, [replace(r, dimension_key=dimension) for r in prior
-                            if r.dimension_key is None]
 
     def matches_fact(row):
         if row.source != source:
@@ -171,12 +197,16 @@ def acquire_ingest(owner, storage, items, signals, definitions, version, definit
         subject, signal, day, "daily", active_versions[(subject, signal)])
         for subject, signal, day in days]))
     replay_days.update(days)  # Includes legacy dates recovered from persisted detail.
-    from .rule_repair import repair_scopes, repair_keys
+    from .rule_repair import repair_inputs, repair_scopes, repair_keys
+    # Events and RuleStates are subject-wide: read them once per subject for
+    # every signal in this batch, not once per signal.
+    pairs = {(o.stored.subject_id, o.stored.signal) for o in items}
+    inputs = {subject: repair_inputs(storage, subject) for subject in {sub for sub, _ in pairs}}
     scopes = []
-    for subject, signal in {(o.stored.subject_id, o.stored.signal) for o in items}:
+    for subject, signal in pairs:
         scopes.extend(repair_keys(subject, repair_scopes(
             storage, subject=subject, signal=signal, definitions=definitions,
-            definition_at=definition_at,
+            definition_at=definition_at, inputs=inputs[subject],
             days={day for sub, sig, day in replay_days if (sub, sig) == (subject, signal)})))
     owner.acquire(canonical_keys([*rule_keys(items, definitions), *scopes]))
     owner.acquire(canonical_keys([event_key(o.stored.subject_id, o.stored.signal) for o in items]))
@@ -185,10 +215,12 @@ def acquire_ingest(owner, storage, items, signals, definitions, version, definit
     # retry the transaction rather than acquiring a lower-ranked key now.
     from ..contracts.errors import RetryableMutationError
     planned = set(scopes) | set(rule_keys(items, definitions))
-    for subject, signal in {(o.stored.subject_id, o.stored.signal) for o in items}:
+    # Post-lock reads must be fresh, but are still shared across signals.
+    inputs = {subject: repair_inputs(storage, subject) for subject in {sub for sub, _ in pairs}}
+    for subject, signal in pairs:
         refreshed = repair_keys(subject, repair_scopes(
             storage, subject=subject, signal=signal, definitions=definitions,
-            definition_at=definition_at,
+            definition_at=definition_at, inputs=inputs[subject],
             days={day for sub, sig, day in replay_days if (sub, sig) == (subject, signal)}))
         if not set(refreshed) <= planned:
             raise RetryableMutationError("RuleState scope set changed during mutation planning")

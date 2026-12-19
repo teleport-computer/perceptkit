@@ -284,6 +284,12 @@ class InMemoryStorage:
             and (source is None or key[2] == source)]
         return [row for row in scoped if fact_key is None or row.fact_key is None or row.fact_key == fact_key]
 
+    def list_identities_outside_dimension(self, *, subject_id, signal, source, fact_key,
+                                          dimension_key):
+        return [row for key, row in sorted(self.identity_records.items())
+                if key[:3] == (subject_id, signal, source) and key in self.identities
+                and row.fact_key == fact_key and row.dimension_key != dimension_key]
+
     def backfill_identity(self, identity):
         key = (identity.subject_id, identity.signal, identity.source,
                identity.source_event_identity_digest)
