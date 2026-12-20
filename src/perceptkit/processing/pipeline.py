@@ -171,10 +171,12 @@ def ingest_report(
 
     # Fail closed on un-attributable pre-upgrade state before even claiming a
     # Report. The owned planner repeats this check against fresh locked state.
-    from .rule_repair import repair_scopes
-    for signal in {o.signal for o in report.observations if o.signal in signals}:
+    from .rule_repair import repair_inputs, repair_scopes
+    report_signals = {o.signal for o in report.observations if o.signal in signals}
+    inputs = repair_inputs(storage, context.subject_id) if report_signals else None
+    for signal in report_signals:
         repair_scopes(storage, subject=context.subject_id, signal=signal,
-                      definitions=definitions, definition_at=definition_at)
+                      definitions=definitions, definition_at=definition_at, inputs=inputs)
 
     # 🔴 【整批一个事务】。认领、全部观测、最终回执必须一起成功或一起不生效。
     #

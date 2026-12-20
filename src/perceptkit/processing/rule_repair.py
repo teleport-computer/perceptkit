@@ -37,11 +37,25 @@ def subject_events(storage, subject):
         offset += len(page)
 
 
-def repair_scopes(storage, *, subject, signal, definitions, definition_at=None, days=None):
-    """Read-only planning before any writes. Includes archived states/versions."""
+def repair_inputs(storage, subject):
+    """The subject-wide reads every ``repair_scopes`` call needs: (events, states).
+
+    Neither depends on the signal, so one planning pass over several signals
+    reads them once. Callers that must observe writes made under a later lock
+    read them again after acquiring it.
+    """
+    return subject_events(storage, subject), storage.list_rule_states(subject_id=subject)
+
+
+def repair_scopes(storage, *, subject, signal, definitions, definition_at=None, days=None,
+                  inputs=None):
+    """Read-only planning before any writes. Includes archived states/versions.
+
+    ``inputs`` is a fresh ``repair_inputs(storage, subject)`` result shared by
+    the caller's other signals in the same pass; omitted, it is read here.
+    """
     available = {(d.definition_id, d.version): d for d in definitions}
-    events = subject_events(storage, subject)
-    states = storage.list_rule_states(subject_id=subject)
+    events, states = inputs if inputs is not None else repair_inputs(storage, subject)
     conservative_scopes = set()
     for event in events:
         if (event.fact_snapshot.get("signal") != signal
