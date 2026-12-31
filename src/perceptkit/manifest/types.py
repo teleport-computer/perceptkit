@@ -200,6 +200,12 @@ class SignalDefinition:
     #: 写进数据结构而不是注释,是为了让它跟着 manifest 一起被读到。
     note: str | None = None
     extensions: dict[str, Any] = field(default_factory=dict)
+    #: 相邻两段间隔不超过这么多分钟就算同一次，整次计入它结束那天（睡眠的一晚）。
+    #:
+    #: ``None``（默认）= 每段自己就是完整的一次，各归各的结束日 —— 运动就是这样：
+    #: 跑步和之后的拉伸是两次运动。睡眠不是：来源把一晚拆成几十条分段，各归各的
+    #: 会让零点前睡的那部分落到前一天。只影响日聚合，明细时间线仍按每段自己的日期。
+    episode_gap_minutes: float | None = None
     #: latest = 每个 dimension 的最近状态；none = 只有事实与聚合，不发布 Current。
     current_policy: str = "latest"
 

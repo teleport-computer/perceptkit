@@ -17,13 +17,16 @@ from .normalize import (
     normalize_observations,
     validate_value,
 )
-from .pipeline import AGGREGATION_VERSION, IngestOutcome, ingest_report
+from .pipeline import (
+    AGGREGATION_VERSION, IngestOutcome, aggregation_version_for, ingest_report,
+)
 
 __all__ = [
     "normalize_observations", "validate_value",
     "NormalizedObservation", "NormalizeResult",
     "aggregating_fields", "fold_into_day",
     "ingest_report", "IngestOutcome", "AGGREGATION_VERSION",
+    "aggregation_version_for",
 ]
 
 from .dispatch import (  # noqa: E402

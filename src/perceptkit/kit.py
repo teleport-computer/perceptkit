@@ -25,7 +25,7 @@ from .manifest.types import SignalDefinition
 from .ports.storage import StoragePort, require_aggregate_generation_storage
 from .ports.wake import WakePort
 from .processing.dispatch import DispatchOutcome, drain
-from .processing.pipeline import AGGREGATION_VERSION, IngestOutcome, ingest_report
+from .processing.pipeline import IngestOutcome, aggregation_version_for, ingest_report
 from .processing.recompute import RecomputeOutcome, recompute_range
 from .processing.retract import apply_retractions
 from .processing.source_sync import sync_source_mirror
@@ -235,7 +235,7 @@ class PerceptionKit:
         return recompute_range(
             storage=self.storage, signals=self.signals, subject_id=subject_id,
             signal=signal, start_date=start, end_date=end,
-            version=AGGREGATION_VERSION if version is None else version,
+            version=aggregation_version_for(self.signals.get(signal)) if version is None else version,
             now=now, allow_incomplete=allow_incomplete,
             generation_id=generation_id,
         )
@@ -287,7 +287,8 @@ class PerceptionKit:
             _recompute_owned_range(
                 self.storage, self.signals,
                 subject_id=subject_id, signal=signal,
-                start_date=day, end_date=day, now=now, version=AGGREGATION_VERSION,
+                start_date=day, end_date=day, now=now,
+                version=aggregation_version_for(self.signals.get(signal)),
                 # 明细可能已经按保留期清掉了。清掉之后重算会得到一份
                 # 残缺统计，而那比"没重算"更糟 —— 旧值已经被覆盖。
                 allow_incomplete=False,

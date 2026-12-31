@@ -186,6 +186,11 @@ def test_host_reports_produce_byte_identical_results_to_v070():
     accepted，合法 sibling 保持提交；同 digest 重放返回 duplicate 和
     原失败证据。事实、事件和投影全部仍逐字节一致。
 
+    2026-12-31 睡眠按整晚归日：只有 health_sleep 的聚合换成第 3 版口径，并且
+    整批算一次、只写一次（写入 version 是 0，不再是 observations - 1）。这份
+    上报里没有跨零点的分段，所以**每天的数字必须和原来完全一样**；下面先断言
+    这两处差异，再还原成旧标记做逐字节比对。golden 没动。
+
     其余 diff 一律当成回归，别顺手重新生成 golden。
     """
     golden = (FIXTURES / "golden_v0.7.0.json").read_text()
@@ -222,16 +227,24 @@ def test_host_reports_produce_byte_identical_results_to_v070():
         assert raw.pop("completeness") == "complete"
         assert raw.pop("incomplete_reason") is None
     # D11 adds explicit generation identity/completeness to aggregate storage.
-    # This fixture performs incremental v2 writes only, so strip those verified
+    # This fixture never rebuilds, so strip those verified
     # metadata additions before comparing pre-existing product behavior.
     legacy_aggregates = {}
     for key, raw in result["storage"]["aggregates"].items():
-        assert raw.pop("generation_id") == "legacy-v2"
+        version = 3 if raw["signal"] == "health_sleep" else 2
+        assert raw.pop("generation_id") == f"legacy-v{version}"
         assert raw.pop("completeness") == "complete"
         assert raw.pop("incomplete_reasons") == []
-        suffix = "\x1flegacy-v2"
+        suffix = f"\x1flegacy-v{version}"
         assert key.endswith(suffix)
-        legacy_aggregates[key[:-len(suffix)]] = raw
+        key = key[:-len(suffix)]
+        if version == 3:
+            assert (raw["aggregation_version"], raw["version"]) == (3, 0)
+            raw["aggregation_version"] = 2
+            raw["version"] = raw["source_coverage"]["observations"] - 1
+            assert key.endswith("\x1f3")
+            key = key[:-1] + "2"
+        legacy_aggregates[key] = raw
     result["storage"]["aggregates"] = legacy_aggregates
     now = _canonical_json(result) + "\n"
     if now != golden:

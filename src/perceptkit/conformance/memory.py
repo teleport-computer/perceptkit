@@ -251,6 +251,18 @@ class InMemoryStorage:
         nxt = str(offset + limit) if offset + limit < len(rows) else None
         return page, nxt
 
+    def list_observations_by_local_date(self, *, subject_id, signal, start_date, end_date,
+                                        cursor=None, limit=500):
+        rows = sorted(
+            (o for o in self.observations.values()
+             if o.subject_id == subject_id and o.signal == signal
+             and start_date <= o.effective_local_date <= end_date),
+            key=lambda o: (o.occurred_at, o.observation_id),
+        )
+        offset = int(cursor) if cursor else 0
+        nxt = str(offset + limit) if offset + limit < len(rows) else None
+        return rows[offset:offset + limit], nxt
+
     def delete_observations(self, *, subject_id, signal=None, before=None) -> int:
         doomed = [
             k for k, o in self.observations.items()

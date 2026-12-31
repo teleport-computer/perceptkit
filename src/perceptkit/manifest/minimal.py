@@ -756,7 +756,11 @@ HEALTH_SLEEP = SignalDefinition(
     dimension_fields=("stage",),
     # 整段归【结束】那天：8月27日 23:40 睡、28日 07:20 醒 → 全算 28 日。
     # 和人说话的方式一致 —— 28 号早上你说"我昨晚睡了七个半小时"。
+    #
+    # 来源给的是分段，所以"整段"指的是整晚：间隔 3 小时以内的分段是同一觉，
+    # 整觉归最后醒来那天。中途醒一会儿、起夜都在 3 小时以内；午睡和夜里隔得更远。
     attribution_strategy="episode_end",
+    episode_gap_minutes=180.0,
     history_retention_days=PERMANENT,
     source_profile="health_sample",
     fields=(

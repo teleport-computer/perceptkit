@@ -220,6 +220,13 @@ class StoragePort(Protocol):
 
         **必须分页。** agent 问一句"我这个月都去过哪"，不设上限就是几千条
         直接塞进模型上下文。
+
+        Optional companion ``list_observations_by_local_date(*, subject_id,
+        signal, start_date, end_date, cursor=None, limit=500)``: the same rows
+        and paging, filtered by inclusive ``effective_local_date`` instead of
+        ``occurred_at``. Kit uses it for signals declaring
+        ``episode_gap_minutes``, where a new sleep segment re-derives the nearby
+        days; adapters without it pay a full history read per report.
         """
         ...
 

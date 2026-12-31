@@ -45,6 +45,7 @@ from .dispatch import evaluate_and_enqueue
 from .normalize import NormalizedObservation, _canonical, normalize_observations
 from .facts import decide_fact, durable_identity, detail_proves_revision
 from .mutation import acquire_ingest
+from .nights import GROUPED_SINCE_VERSION, counted_days, groups_nights, refresh_nights
 from .conflicts import record_conflict, blocked_by_pending, relative_jump_reason, resolve_pending
 
 #: 聚合算法的版本。改了口径就加这个数并重算，**不原地改写旧统计的语义** ——
@@ -54,7 +55,22 @@ from .conflicts import record_conflict, blocked_by_pending, relative_jump_reason
 #:
 #: 2 = 2026-09-07：睡眠改用 duration_sum_by_state。此前 health_sleep 的
 #: 聚合文档里 minutes 恒为空、duration_minutes.total 是各阶段的 max 而非和。
+#:
+#: 按整觉归日的信号从 3 起，见 :func:`aggregation_version_for`。这个数没有跟着升：
+#: 步数、体重的口径没变，换了版本号只会让人以为它们也得重算。
 AGGREGATION_VERSION = 2
+
+
+def aggregation_version_for(sig: SignalDefinition | None) -> int:
+    """这个信号**现在**该用哪一版口径。新建和重算都用它；已生效的 generation
+    继续用自己那一版，直到被重算替换。
+
+    3 = 2026-12-31：睡眠按整晚归到醒来那天。此前每段单独归日，一晚里零点前
+    睡的那部分留在前一天。
+    """
+    if sig is not None and sig.episode_gap_minutes is not None:
+        return max(AGGREGATION_VERSION, GROUPED_SINCE_VERSION)
+    return AGGREGATION_VERSION
 
 
 @dataclass
@@ -226,7 +242,7 @@ def ingest_report(
             warnings=list(normalized.warnings),
         )
         acquire_ingest(mutation, storage, normalized.normalized, signals, definitions,
-                       AGGREGATION_VERSION, definition_at=definition_at)
+                       aggregation_version_for, definition_at=definition_at)
         if archive_definition is not None:
             for definition in definitions:
                 archive_definition(definition)
@@ -250,6 +266,8 @@ def ingest_report(
                     break
             siblings.append(item)
 
+        #: signal -> 有分段增改过的日子。整批落完再算一次，不是每段算一次。
+        changed_nights: dict[str, set] = {}
         for item in normalized.normalized:
             if item.fact_key in blocked:
                 record_conflict(storage, item, kind="fact_revision", reason="ambiguous_batch_revision",
@@ -261,7 +279,9 @@ def ingest_report(
                        definitions=definitions, extra_evaluators=extra_evaluators,
                        mutation=mutation, definition_at=definition_at,
                        source_index=source_index_by_item[id(item)],
-                       rejection_codes=rejection_codes)
+                       rejection_codes=rejection_codes, changed_nights=changed_nights)
+        for key in sorted(changed_nights):
+            _flush_nights(signals[key], changed_nights, context=context, storage=storage)
 
         durable_rejections = _durable_rejections(
             outcome.rejected,
@@ -334,6 +354,7 @@ def _apply_one(
     definition_at=None,
     source_index: int = -1,
     rejection_codes: dict[int, str] | None = None,
+    changed_nights: dict[str, set] | None = None,
 ) -> None:
     """③~⑨：一条观测的落地，以及命中规则时写发件箱。
 
@@ -343,6 +364,8 @@ def _apply_one(
     stored = item.stored
     if rejection_codes is None:
         rejection_codes = {}
+    if changed_nights is None:
+        changed_nights = {}
 
     # ②·5 来源撤回过的事实，不许被迟到的样本复活。
     #
@@ -416,8 +439,14 @@ def _apply_one(
                 return
             active = drop_retracted(storage, canonical_revisions(details, sig),
                                     subject_id=stored.subject_id, signal=stored.signal)
-            for day in {stored.effective_local_date, *(r.effective_local_date for r in prior_revisions)}:
-                count = sum(r.availability == "observed" and r.effective_local_date == day for r in active)
+            # 下面拿已存的统计和明细对数，先把这一批里攒着没算的算掉。
+            _flush_nights(sig, changed_nights, context=context, storage=storage)
+            counted = counted_days([r for r in active if r.availability == "observed"], sig,
+                                   _active_version(storage, context, sig))
+            changed = {stored.effective_local_date, *(r.effective_local_date for r in prior_revisions)}
+            for day in changed | {counted[r.observation_id] for r in active
+                                  if r.observation_id in counted and r.effective_local_date in changed}:
+                count = sum(d == day for d in counted.values())
                 aggregates = storage.get_aggregate(subject_id=stored.subject_id, signal=stored.signal,
                                                    start_date=day, end_date=day)
                 active_generation = storage.get_active_aggregate_generation(
@@ -509,7 +538,13 @@ def _apply_one(
                 if sig.current_policy == "latest" else None)
 
     # ⑦ 已接受事实独立参与聚合；Current 同时刻冲突不否定另一个 Fact。
-    if sig.stores_history:
+    if sig.episode_gap_minutes is not None and groups_nights(
+            sig, _active_version(storage, context, sig)):
+        if prior_revisions or stored.availability == "observed":
+            changed_nights.setdefault(sig.key, set()).update(
+                {stored.effective_local_date,
+                 *(r.effective_local_date for r in prior_revisions)})
+    elif sig.stores_history:
         if prior_revisions:
             for day in {stored.effective_local_date, *(r.effective_local_date for r in prior_revisions)}:
                 _rebuild_corrected_day(storage, sig, context=context, day=day)
@@ -670,6 +705,19 @@ def _update_current(
     raise RetryableProjectionError("current", stored.signal, MAX_CAS_RETRIES)
 
 
+def _active_version(storage, context, sig) -> int:
+    active = storage.get_active_aggregate_generation(
+        subject_id=context.subject_id, signal=sig.key, aggregation_kind="daily")
+    return active.aggregation_version if active else aggregation_version_for(sig)
+
+
+def _flush_nights(sig, changed_nights, *, context, storage) -> None:
+    days = changed_nights.pop(sig.key, None)
+    if days:
+        refresh_nights(storage, sig, subject_id=context.subject_id, changed_days=days,
+                       default_version=aggregation_version_for(sig), updated_at=context.received_at)
+
+
 def _update_aggregate(
     item: NormalizedObservation,
     sig: SignalDefinition,
@@ -701,7 +749,7 @@ def _update_aggregate(
         active = storage.get_active_aggregate_generation(
             subject_id=context.subject_id, signal=stored.signal,
             aggregation_kind=kind)
-    aggregation_version = active.aggregation_version if active else AGGREGATION_VERSION
+    aggregation_version = active.aggregation_version if active else aggregation_version_for(sig)
     generation_id = active.generation_id if active else None
     for _ in range(MAX_CAS_RETRIES):
         existing = next((
@@ -744,7 +792,7 @@ def _rebuild_corrected_day(storage, sig, *, context, day):
     from .recompute import recompute_day
     active = storage.get_active_aggregate_generation(
         subject_id=context.subject_id, signal=sig.key, aggregation_kind="daily")
-    aggregation_version = active.aggregation_version if active else AGGREGATION_VERSION
+    aggregation_version = active.aggregation_version if active else aggregation_version_for(sig)
     generation_id = active.generation_id if active else None
     for _ in range(MAX_CAS_RETRIES):
         old = next((row for row in storage.get_aggregate(
@@ -762,4 +810,4 @@ def _rebuild_corrected_day(storage, sig, *, context, day):
     raise RetryableProjectionError("aggregate", sig.key, MAX_CAS_RETRIES)
 
 
-__all__ = ["IngestOutcome", "ingest_report", "AGGREGATION_VERSION"]
+__all__ = ["IngestOutcome", "ingest_report", "AGGREGATION_VERSION", "aggregation_version_for"]

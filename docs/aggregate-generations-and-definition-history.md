@@ -58,6 +58,26 @@ Incremental ingest and correction/retraction take the generation-scope mutation
 resource before date rows. This serializes active-pointer reads with cutover.
 After cutover, new observations update the selected active generation.
 
+## Signals counted per episode
+
+`health_sleep` declares `episode_gap_minutes`: segments at most that far apart
+are one sleep, counted on the day its last segment ends. Which sleep a segment
+belongs to depends on the other segments, so it is never stored on the
+Observation, and a new segment can move minutes that were already counted.
+
+Such a signal therefore does not fold incrementally. After a report's facts are
+written, Kit rebuilds the days within reach of the changed segments from detail,
+in the same transaction, and writes only the days whose result changed. A sleep
+is at most 24 hours; a longer chain falls back to each segment's own end day,
+which is what bounds the reach.
+
+The semantics belong to algorithm version 3 of that signal. A version 2
+generation keeps counting each segment on its own day until it is rebuilt.
+Rebuild a subject only after every process runs a Kit that knows version 3, and
+cover every date in both the active generation and the retained detail. To roll
+back, rebuild with `version=2`; reactivating the old generation would lose the
+days added since the cutover.
+
 ## Incomplete and retention
 
 `allow_incomplete=True` is retained only as a compatibility spelling. It builds

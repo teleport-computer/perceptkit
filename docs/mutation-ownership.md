@@ -44,6 +44,8 @@ Retraction acquires all Facts before discovering affected dates, then all Curren
 dimensions and Aggregates before writing tombstones/reselect/recompute. Recompute
 starts at Aggregate ownership before reading Facts; it never requests Fact locks
 afterwards. A writer cannot append a Fact and then wait for its Aggregate lock.
+For a signal counted per episode (`episode_gap_minutes`), ingest and retraction
+own the Aggregate keys of every day a changed segment can reach, not only its own.
 RuleState advancement owns the scope from before reading state until Outbox and
 state commit together. Scheduled evaluation pre-acquires the entire batch of
 scope keys so reversed definition order cannot deadlock.

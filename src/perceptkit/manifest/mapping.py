@@ -58,6 +58,7 @@ def reference_mapping(
             ),
             "identity_strategy": sig.identity_strategy,
             "attribution_strategy": sig.attribution_strategy,
+            "episode_gap_minutes": sig.episode_gap_minutes,
             "note": sig.note,
         })
     return rows
@@ -82,10 +83,12 @@ def render_reference_mapping(signals: Mapping[str, SignalDefinition]) -> str:
     for r in rows:
         ttl = f"{int(r['current_ttl_sec'])}s" if r["current_ttl_sec"] else "—"
         objects = " + ".join(r["objects"]) or "—"          # type: ignore[arg-type]
+        episode = (f"，日聚合按整觉（间隔 ≤ {r['episode_gap_minutes']:g} 分钟）"
+                   if r["episode_gap_minutes"] else "")
         out.append(
             f"| `{r['signal']}` | {objects} | {ttl} | {r['detail_retention']} | "
             f"{r['aggregate_retention']} | {r['identity_strategy']} | "
-            f"{r['attribution_strategy']} |"
+            f"{r['attribution_strategy']}{episode} |"
         )
 
     noted = [r for r in rows if r["note"]]
