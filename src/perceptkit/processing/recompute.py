@@ -22,14 +22,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from typing import Mapping
+from typing import Mapping, Sequence
 from uuid import uuid4
 
-from ..contracts.records import AggregateGeneration, DailyAggregate
+from ..algorithms.episodes import episode_bounds
+from ..contracts.records import AggregateGeneration, DailyAggregate, StoredObservation
 from ..manifest.types import PERMANENT, SignalDefinition
 from ..ports.storage import StoragePort
 from ..contracts.mutation import aggregate_generation_key, aggregate_key, canonical_keys
 from . import aggregate as _aggregate
+from .nights import counted_days, groups_nights, refresh_nights
 from .retract import canonical_revisions as _canonical
 from .retract import drop_retracted as _drop_retracted
 
@@ -83,6 +85,21 @@ def recompute_day(
     incomplete_reasons: tuple[str, ...] = (),
 ) -> DailyAggregate:
     """把某一天的明细重新折成一份聚合文档。**不写库**，由调用方决定写不写。"""
+    return fold_day(
+        sig, _facts_by_day(storage, sig, subject_id=subject_id, version=version).get(day, []),
+        subject_id=subject_id, day=day, version=version, updated_at=updated_at,
+        generation_id=generation_id, completeness=completeness,
+        incomplete_reasons=incomplete_reasons,
+    )
+
+
+def _facts_by_day(
+    storage: StoragePort, sig: SignalDefinition, *, subject_id: str, version: int,
+) -> dict[date, list[StoredObservation]]:
+    """这个信号的全部有效明细，按计入哪一天分好。
+
+    读一遍、分一次。按天各读一遍的话，重算一年就是把整段历史读三百多遍。
+    """
     # 刻意**不按 occurred_at 开时间窗**：一条观测归到哪一天由
     # effective_local_date 决定，跨午夜的睡眠整段归到醒来那天，
     # 按 occurred_at 截窗口会把它切掉一半。宁可多读再过滤。
@@ -99,14 +116,45 @@ def recompute_day(
 
     # A higher revision may move the Fact to a different day. Select its active
     # revision before filtering dates, otherwise the old day keeps the old one.
-    same_day = [o for o in _canonical(page, sig) if o.effective_local_date == day]
     # 被来源撤回的那些不算数。**放在 canonical 之后**：撤回针对的是一条
     # 源事实，而 canonical 已经把同一源事实的多个修订收敛成一条了 ——
     # 先滤会让"撤回了 revision 1、但 revision 2 还在"这种情况删错东西。
-    same_day = _drop_retracted(storage, same_day, subject_id=subject_id,
-                               signal=sig.key)
-    same_day = [o for o in same_day if o.availability == "observed"]
-    same_day.sort(key=lambda o: (o.occurred_at, o.observation_id))
+    facts = _drop_retracted(storage, _canonical(page, sig), subject_id=subject_id,
+                            signal=sig.key)
+    facts = [o for o in facts if o.availability == "observed"]
+    counted = counted_days(facts, sig, version)
+    by_day: dict[date, list[StoredObservation]] = {}
+    for o in facts:
+        by_day.setdefault(counted[o.observation_id], []).append(o)
+    return by_day
+
+
+def _day_timezone(sig: SignalDefinition, same_day: Sequence[StoredObservation],
+                  version: int) -> str | None:
+    """这一天按哪个时区定的。整觉归日看的是最后醒来那段，不是最早入睡那段。"""
+    if not same_day:
+        return None
+    if not groups_nights(sig, version):
+        return same_day[0].timezone
+    return max(same_day, key=lambda o: (
+        episode_bounds(o.typed_value, o.occurred_at)[1], o.observation_id)).timezone
+
+
+def fold_day(
+    sig: SignalDefinition,
+    facts: Sequence[StoredObservation],
+    *,
+    subject_id: str,
+    day: date,
+    version: int,
+    updated_at: datetime,
+    generation_id: str | None = None,
+    completeness: str = "complete",
+    incomplete_reasons: tuple[str, ...] = (),
+    recomputed: bool = True,
+) -> DailyAggregate:
+    """把计入 ``day`` 的有效明细折成一份文档。"""
+    same_day = sorted(facts, key=lambda o: (o.occurred_at, o.observation_id))
 
     doc: dict = {}
     for obs in same_day:
@@ -123,12 +171,12 @@ def recompute_day(
         generation_id=generation_id,
         completeness=completeness,
         incomplete_reasons=incomplete_reasons,
-        timezone_attribution=same_day[0].timezone if same_day else None,
+        timezone_attribution=_day_timezone(sig, same_day, version),
         source_coverage={
             "observations": len(same_day),
             # 标出来这份统计是重算的，不是随观测一条条折出来的。
             # 排查"这个数字怎么变了"时，第一件事就是看它是不是被重算过。
-            "recomputed": True,
+            **({"recomputed": True} if recomputed else {}),
         },
         updated_at=updated_at,
     )
@@ -212,6 +260,7 @@ def recompute_range(
     outcome = RecomputeOutcome(generation_id=generation_id)
     accounted = []
     today = now.date()
+    facts = _facts_by_day(storage, sig, subject_id=subject_id, version=version)
     for day in days:
         expired = details_may_be_incomplete(sig, day, today=today)
         if expired and not allow_incomplete:
@@ -220,8 +269,8 @@ def recompute_range(
             ))
             continue
         reasons = ("detail_retention_expired",) if expired else ()
-        storage.put_aggregate(recompute_day(
-            storage, sig, subject_id=subject_id, day=day, version=version,
+        storage.put_aggregate(fold_day(
+            sig, facts.get(day, []), subject_id=subject_id, day=day, version=version,
             updated_at=now, generation_id=generation_id,
             completeness="incomplete" if expired else "complete",
             incomplete_reasons=reasons,
@@ -275,6 +324,16 @@ def _recompute_owned_range(storage, signals, *, subject_id, signal, start_date,
         return outcome
     if not sig.stores_history:
         outcome.skipped.append((start_date, f"{signal} 不存明细，无从重算"))
+        return outcome
+
+    active = storage.get_active_aggregate_generation(
+        subject_id=subject_id, signal=signal, aggregation_kind="daily")
+    if groups_nights(sig, active.aggregation_version if active else version):
+        days = [start_date + timedelta(days=i)
+                for i in range((end_date - start_date).days + 1)]
+        refresh_nights(storage, sig, subject_id=subject_id, changed_days=days,
+                       default_version=version, updated_at=now)
+        outcome.rebuilt.extend(days)
         return outcome
 
     today = now.date()

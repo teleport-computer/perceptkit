@@ -190,14 +190,20 @@ def evaluate_daily(
             length = streak_length(
                 storage, definition, signal, subject_id=subject_id, through=local_date,
             )
+            from .nights import counted_days
             from .rule_repair import fact_reference
             from .retract import _all_observations, canonical_revisions, drop_retracted
             rows = drop_retracted(storage, canonical_revisions(
                 _all_observations(storage, subject_id, signal.key), signal),
                 subject_id=subject_id, signal=signal.key)
+            # 引用的分段要和上面数的那几天对得上：零点前那段计入醒来那天。
+            active = storage.get_active_aggregate_generation(
+                subject_id=subject_id, signal=signal.key, aggregation_kind="daily")
+            counted = counted_days(rows, signal, active.aggregation_version if active else 0)
             references = [fact_reference(row, signal, role="reference") for row in rows
                           if local_date - timedelta(days=MAX_STREAK_LOOKBACK_DAYS - 1)
-                          <= row.effective_local_date <= local_date]
+                          <= counted.get(row.observation_id, row.effective_local_date)
+                          <= local_date]
             item = _fake_observation(signal, subject_id=subject_id, when=now, day=local_date)
             rules: RuleOutcome = evaluate_and_enqueue(
                 item, context=context, storage=storage, definitions=[definition],

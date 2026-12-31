@@ -358,6 +358,29 @@ def check_public_dimension_fields(
     return problems
 
 
+def check_episode_grouping(signals: Mapping[str, SignalDefinition]) -> list[str]:
+    """按整次归日的信号，统计要随时能从明细重新算出来。
+
+    一条晚到的分段会让别的分段换一天。明细会过期的话，那时已经算不回来了 ——
+    永久统计会停在一个错的数字上，不报错。
+    """
+    problems: list[str] = []
+    for key, sig in signals.items():
+        gap = sig.episode_gap_minutes
+        if gap is None:
+            continue
+        fields = sig.field_map()
+        if not 0 < gap < 1440:
+            problems.append(f"{key}: episode_gap_minutes={gap!r} 要在 0 到 1440 之间")
+        if sig.attribution_strategy != "episode_end":
+            problems.append(f"{key}: episode_gap_minutes 只对 episode_end 有意义")
+        if not sig.keeps_history_forever:
+            problems.append(f"{key}: episode_gap_minutes 要求明细永久保留")
+        if not {"start_at", "end_at"} <= fields.keys():
+            problems.append(f"{key}: episode_gap_minutes 需要 start_at / end_at 字段")
+    return problems
+
+
 def require_public_dimension_fields(signals: Mapping[str, SignalDefinition]) -> None:
     """Enforce the same capability gate at executable custom-manifest entry points."""
     problems = check_public_dimension_fields(signals)
@@ -392,6 +415,7 @@ def validate_manifest(
     problems += check_projections_do_not_drift(signals)
     problems += check_counting_strategies_can_actually_count(signals)
     problems += check_public_dimension_fields(signals)
+    problems += check_episode_grouping(signals)
     return problems
 
 
@@ -402,6 +426,7 @@ __all__ = [
     "check_wake_eligible_fields_have_comparators",
     "check_counting_strategies_can_actually_count",
     "check_public_dimension_fields",
+    "check_episode_grouping",
     "require_public_dimension_fields",
     "validate_manifest",
 ]

@@ -140,7 +140,18 @@ def rule_keys(items, definitions):
     ])
 
 
-def acquire_ingest(owner, storage, items, signals, definitions, version, definition_at=None):
+def _written_days(days, signals, versions):
+    """按整觉归日的信号，一段变动会改到附近几天的统计，那几天要一起占住。"""
+    from .nights import days_within_reach, groups_nights
+    return {
+        (subject, signal, near) for subject, signal, day in days
+        for near in (days_within_reach([day])
+                     if groups_nights(signals.get(signal), versions[(subject, signal)])
+                     else (day,))
+    }
+
+
+def acquire_ingest(owner, storage, items, signals, definitions, version_for, definition_at=None):
     from .retract import _all_observations
 
     owner.acquire(canonical_keys([
@@ -192,10 +203,11 @@ def acquire_ingest(owner, storage, items, signals, definitions, version, definit
     for subject, signal in scopes:
         active = storage.get_active_aggregate_generation(
             subject_id=subject, signal=signal, aggregation_kind="daily")
-        active_versions[(subject, signal)] = active.aggregation_version if active else version
+        active_versions[(subject, signal)] = (
+            active.aggregation_version if active else version_for(signals[signal]))
     owner.acquire(canonical_keys([aggregate_key(
         subject, signal, day, "daily", active_versions[(subject, signal)])
-        for subject, signal, day in days]))
+        for subject, signal, day in _written_days(days, signals, active_versions)]))
     replay_days.update(days)  # Includes legacy dates recovered from persisted detail.
     from .rule_repair import repair_inputs, repair_scopes, repair_keys
     # Events and RuleStates are subject-wide: read them once per subject for

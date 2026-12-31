@@ -79,8 +79,8 @@ def apply_retractions(
     """
     outcome = RetractionOutcome()
 
-    from .pipeline import AGGREGATION_VERSION
-    from .mutation import persisted_current_dimensions, retraction_fact_identity
+    from .pipeline import aggregation_version_for
+    from .mutation import _written_days, persisted_current_dimensions, retraction_fact_identity
 
     # Preflight the complete batch before a transaction or any write. The
     # raw-source-ID deletion protocol cannot operate on fallback Fact identity.
@@ -125,12 +125,13 @@ def apply_retractions(
             active = storage.get_active_aggregate_generation(
                 subject_id=r.subject_id, signal=r.signal, aggregation_kind="daily")
             active_versions[(r.subject_id, r.signal)] = (
-                active.aggregation_version if active else AGGREGATION_VERSION)
+                active.aggregation_version if active else aggregation_version_for(signals.get(r.signal)))
         mutation.acquire(canonical_keys([
-            aggregate_key(r.subject_id, r.signal, day, "daily",
-                          active_versions[(r.subject_id, r.signal)])
-            for r in retractions
-            for day in affected[(r.subject_id, r.signal, r.source, r.source_event_id)]
+            aggregate_key(subject, signal, day, "daily", active_versions[(subject, signal)])
+            for subject, signal, day in _written_days(
+                {(r.subject_id, r.signal, day) for r in retractions
+                 for day in affected[(r.subject_id, r.signal, r.source, r.source_event_id)]},
+                signals, active_versions)
         ]))
         from .rule_repair import repair_scopes, repair_keys, rebuild_rules
         plans = {}
