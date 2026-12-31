@@ -199,6 +199,33 @@ def test_a_fact_whose_newer_revision_left_the_window_is_not_counted_twice():
     assert totals(kit) == {far: 60, D2: 360}
 
 
+@pytest.mark.parametrize("companion", [True, False])
+def test_a_first_revision_far_away_replaces_the_unrevised_segment(companion):
+    """没版本号的旧分段还在窗口里，带版本号的更正在两个月外：旧的不许复活。"""
+    kit = make(InMemoryStorage() if companion else AdapterWithoutCompanion())
+    send(kit, NIGHT[:1], "r0")
+    far = date(2026, 11, 1)
+    send(kit, [segment("a", at(far, "01:00"), at(far, "02:00"), revision=1)], "r1")
+    send(kit, NIGHT[1:], "r2")
+    assert totals(kit) == {far: 60, D2: 430}
+
+
+@pytest.mark.parametrize("companion", [True, False])
+def test_a_segment_without_its_start_is_placed_where_it_was_filed(companion):
+    """没给开始时间就按 occurred_at 归日，那分组也得按它：两处各用各的会算两遍。"""
+    kit = make(InMemoryStorage() if companion else AdapterWithoutCompanion())
+    late = date(2027, 1, 4)
+    odd = segment("a", at(D1, "23:00"), at(D1, "23:50"))
+    del odd["value"]["start_at"]
+    odd["occurred_at"] = at(late, "08:00").isoformat()
+    send(kit, [odd], "r0")
+    send(kit, NIGHT[1:], "r1")
+    live = totals(kit)
+    assert live == {D2: 430, late: 50}
+    rebuild(kit, end=late)
+    assert totals(kit) == live
+
+
 class LockAuditedStorage(InMemoryStorage):
     def put_aggregate(self, row):
         if self._mutation_locks:
@@ -219,6 +246,8 @@ def test_any_history_of_uploads_ends_where_a_full_rebuild_would(seed):
     zones = [SH, "America/New_York", "Pacific/Auckland"]
     revisions: dict[str, int] = {}
     use_revisions = seed % 2 == 0
+    first_revision = rng.choice([1, None])      # 有的来源第一版不带版本号
+    spread = rng.choice([9, 45])                # 更正可能挪到窗口外很远
     for step in range(14):
         batch = []
         for _ in range(rng.randint(1, 4)):
@@ -228,12 +257,17 @@ def test_any_history_of_uploads_ends_where_a_full_rebuild_would(seed):
             if any(o["source_event_id"] == eid for o in batch):
                 continue
             revisions[eid] = revisions.get(eid, 0) + 1
-            start = at(D1, "00:00") + timedelta(minutes=rng.randint(0, 9 * 1440))
+            start = at(D1, "00:00") + timedelta(minutes=rng.randint(0, spread * 1440))
             length = timedelta(minutes=rng.choice([5, 40, 90, 200, 480, 1400]))
-            batch.append(segment(eid, start, start + length, tz=rng.choice(zones),
-                                 revision=revisions[eid] if use_revisions else None))
+            revision = revisions[eid] if use_revisions else None
+            item = segment(eid, start, start + length, tz=rng.choice(zones),
+                           revision=first_revision if revision == 1 else revision)
+            if rng.random() < 0.1:
+                del item["value"]["start_at"]
+                item["occurred_at"] = (start + timedelta(days=rng.randint(0, 9))).isoformat()
+            batch.append(item)
         if batch:
-            send(kit, batch, f"r{step}", now=NOW + timedelta(days=10))
+            send(kit, batch, f"r{step}", now=NOW + timedelta(days=60))
         if rng.random() < 0.3 and revisions:
             retract(kit, rng.choice(sorted(revisions)))
         live = totals(kit)
@@ -311,7 +345,10 @@ def test_the_day_is_where_the_sleeper_woke_up():
     middle, end = start + timedelta(hours=4), start + timedelta(hours=8)
     send(kit, [segment("a", start, middle, tz="America/Los_Angeles"),
                segment("b", middle, end, tz=tokyo)])
-    assert totals(kit) == {end.astimezone(ZoneInfo(tokyo)).date(): 480}
+    woke = end.astimezone(ZoneInfo(tokyo)).date()
+    assert totals(kit) == {woke: 480}
+    [row] = [row for (_, _, day, *_), row in kit.storage.aggregates.items() if day == woke]
+    assert row.timezone_attribution == tokyo
 
 
 def test_producer_sending_utc_timestamps_still_uses_the_local_day():

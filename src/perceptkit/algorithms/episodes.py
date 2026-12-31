@@ -34,10 +34,15 @@ def _instant(raw: Any) -> datetime | None:
 
 def episode_bounds(value: Mapping[str, Any] | None, occurred_at: datetime,
                    ) -> tuple[datetime, datetime]:
-    """一段的起止。缺结束用发生时刻，缺开始用时长倒推。"""
+    """一段的起止。起止没给全就以发生时刻为结束，缺开始用时长倒推。
+
+    「没给全就用发生时刻」必须和归日（``normalize`` 的 ``episode_end``）一致：
+    只给了 ``end_at`` 时，归日看发生时刻、分组看 ``end_at``，同一段会出现在两天。
+    """
     value = value or {}
-    end = _instant(value.get("end_at")) or occurred_at
     start = _instant(value.get("start_at"))
+    complete = isinstance(value.get("start_at"), str) and isinstance(value.get("end_at"), str)
+    end = (_instant(value["end_at"]) if complete else None) or occurred_at
     if start is None:
         try:
             start = end - timedelta(minutes=float(value.get("duration_minutes") or 0))

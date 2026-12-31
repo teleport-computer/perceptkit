@@ -72,19 +72,16 @@ def _details(storage: StoragePort, *, subject_id: str, signal: str,
     lookup = getattr(storage, "list_observations_by_local_date", None)
     if lookup is None:
         return _all_observations(storage, subject_id, signal)
-    rows: list[StoredObservation] = []
+    rows: dict[str, StoredObservation] = {}
     for start, end in _ranges(days_within_reach(days)):
         cursor = None
         while True:
             page, cursor = lookup(subject_id=subject_id, signal=signal, start_date=start,
                                   end_date=end, cursor=cursor, limit=500)
-            rows.extend(page)
+            rows.update((row.observation_id, row) for row in page)
             if not cursor:
                 break
-    if any(row.source_revision is not None for row in rows):
-        # 更高的修订可能把这条事实挪到了窗口外；只看窗口会让旧修订复活。
-        return _all_observations(storage, subject_id, signal)
-    return rows
+    return list(rows.values())
 
 
 def refresh_nights(storage: StoragePort, sig: SignalDefinition, *, subject_id: str,

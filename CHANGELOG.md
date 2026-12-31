@@ -19,8 +19,8 @@
   没声明，仍按每次运动自己的结束日。声明它的信号必须永久保留明细，`validate_manifest` 会查。
 - **新增** `algorithms.episodes`（`group_episodes` / `episode_days` / `episode_bounds`）：宿主
   要自己挑「最近一晚」时用同一条规则，不用再写一份。
-- **新增可选端口** `list_observations_by_local_date`：按本地日期读明细。没实现时每批读一遍
-  这个信号的全部明细，结果相同。
+- **新增可选端口** `list_observations_by_local_date`：按本地日期读明细，连同这些记录的其他
+  修订。没实现时每批读一遍这个信号的全部明细，结果相同。
 - **改动** `recompute_aggregates` 整段只读一遍明细，不再每天读一遍。
 - 时间线不变：每段仍显示它自己的日期。
 

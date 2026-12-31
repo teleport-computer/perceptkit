@@ -25,6 +25,7 @@ from datetime import date, datetime, timedelta
 from typing import Mapping, Sequence
 from uuid import uuid4
 
+from ..algorithms.episodes import episode_bounds
 from ..contracts.records import AggregateGeneration, DailyAggregate, StoredObservation
 from ..manifest.types import PERMANENT, SignalDefinition
 from ..ports.storage import StoragePort
@@ -128,6 +129,17 @@ def _facts_by_day(
     return by_day
 
 
+def _day_timezone(sig: SignalDefinition, same_day: Sequence[StoredObservation],
+                  version: int) -> str | None:
+    """这一天按哪个时区定的。整觉归日看的是最后醒来那段，不是最早入睡那段。"""
+    if not same_day:
+        return None
+    if not groups_nights(sig, version):
+        return same_day[0].timezone
+    return max(same_day, key=lambda o: (
+        episode_bounds(o.typed_value, o.occurred_at)[1], o.observation_id)).timezone
+
+
 def fold_day(
     sig: SignalDefinition,
     facts: Sequence[StoredObservation],
@@ -159,7 +171,7 @@ def fold_day(
         generation_id=generation_id,
         completeness=completeness,
         incomplete_reasons=incomplete_reasons,
-        timezone_attribution=same_day[0].timezone if same_day else None,
+        timezone_attribution=_day_timezone(sig, same_day, version),
         source_coverage={
             "observations": len(same_day),
             # 标出来这份统计是重算的，不是随观测一条条折出来的。
